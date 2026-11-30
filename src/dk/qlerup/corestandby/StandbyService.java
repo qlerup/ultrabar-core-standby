@@ -28,6 +28,8 @@ public final class StandbyService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Presence presence = new Presence();
+    private final Runnable nextPoll = this::poll;
+    private boolean polling;
     private final Runnable sleepOffline = this::sleepIfOffline;
     private final BroadcastReceiver screenOn = new BroadcastReceiver() {
         @Override
@@ -35,7 +37,12 @@ public final class StandbyService extends Service {
             SharedPreferences prefs = SettingsState.preferences(StandbyService.this);
             if (!Intent.ACTION_SCREEN_ON.equals(intent.getAction()) || destroyed
                     || !prefs.getBoolean("enabled", false)) return;
+            recoverOnWake = network != null;
             clearManagedSleep(prefs);
+            if (recoverOnWake && !polling) {
+                handler.removeCallbacks(nextPoll);
+                poll();
+            }
             if (presence.offline()) {
                 handler.removeCallbacks(sleepOffline);
                 handler.postDelayed(sleepOffline, Presence.OFFLINE_VIEW_MS);
@@ -47,6 +54,8 @@ public final class StandbyService extends Service {
     private Probe probe;
     private boolean slept;
     private boolean destroyed;
+    private CoreNetwork network;
+    private boolean recoverOnWake;
 
     static boolean pause(Context context) {
         boolean saved = SettingsState.preferences(context).edit().putBoolean("enabled", false)
@@ -82,6 +91,7 @@ public final class StandbyService extends Service {
                         ? new StudioProbe(this)
                         : new PcProbe(prefs.getString("ip", ""), prefs.getString("code", ""));
                 if (probe instanceof StudioProbe) {
+                    network = new CoreNetwork(getApplicationContext());
                     slept = prefs.getBoolean("studioSlept", false);
                     if (power.isInteractive()) clearManagedSleep(prefs);
                 }
@@ -98,7 +108,10 @@ public final class StandbyService extends Service {
 
     private void poll() {
         if (destroyed) return;
+        polling = true;
         long next = SystemClock.uptimeMillis() + Presence.INTERVAL_MS;
+        final boolean wake = recoverOnWake;
+        recoverOnWake = false;
         worker.execute(() -> {
             boolean reply;
             try {
@@ -106,6 +119,7 @@ public final class StandbyService extends Service {
             } catch (IOException unavailable) {
                 reply = false;
             }
+            if (network != null) network.recover(!reply, wake && !reply);
             final boolean authenticated = reply;
             handler.post(() -> update(authenticated, next));
         });
@@ -152,7 +166,8 @@ public final class StandbyService extends Service {
             fail("Monitoring paused. Core denied a display operation.");
             return;
         }
-        handler.postAtTime(this::poll, next);
+        polling = false;
+        handler.postAtTime(nextPoll, recoverOnWake ? SystemClock.uptimeMillis() : next);
     }
 
     private void sleepIfOffline() {
@@ -209,6 +224,7 @@ public final class StandbyService extends Service {
         unregisterReceiver(screenOn);
         handler.removeCallbacksAndMessages(null);
         worker.shutdownNow();
+        if (network != null) network.close();
         if (cpu != null && cpu.isHeld()) cpu.release();
         super.onDestroy();
     }

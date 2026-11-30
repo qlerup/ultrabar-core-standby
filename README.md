@@ -12,6 +12,12 @@ service restart. Core retries on authenticated replies until Android reports
 that the display is interactive. Each new service session requires a valid
 reply before it can put Core to sleep.
 
+On a Studio-paired Core, PC Standby holds a Wi-Fi lock while monitoring. If the
+connection fails during managed sleep or on wake, it enables Wi-Fi and asks Android
+to reconnect to a saved network. After association and IPv4 assignment it cycles
+previously enabled Wi-Fi ADB on CB01. An offline touch wake can also recover a
+stalled ADB connection. It leaves Hub approvals to Core Hub.
+
 ## Install
 
 Requires UltraBar Studio 0.52.26 or newer and CB01 with root-enabled WiFi ADB
@@ -42,6 +48,7 @@ and select **Remove sleep permission** before uninstalling.
 - `FOREGROUND_SERVICE` runs visible background monitoring on Core.
 - `RECEIVE_BOOT_COMPLETED` resumes enabled monitoring at Core boot.
 - `WRITE_SETTINGS` lets the app change and restore the inactivity timeout.
+- `ACCESS_WIFI_STATE` and `CHANGE_WIFI_STATE` check association and restore the saved wireless connection.
 - `WAKE_LOCK` keeps the monitor able to detect when Studio returns.
 - The device admin receiver uses only force-lock to put the display to sleep.
   Studio provisions this permission through the already authorized root ADB link.
