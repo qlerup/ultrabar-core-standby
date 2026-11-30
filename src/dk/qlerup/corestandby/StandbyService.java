@@ -17,6 +17,8 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
+import android.widget.Toast;
+import android.view.Gravity;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.util.concurrent.ExecutorService;
@@ -35,9 +37,14 @@ public final class StandbyService extends Service {
         @Override
         public void onReceive(Context context, Intent intent) {
             SharedPreferences prefs = SettingsState.preferences(StandbyService.this);
+            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                dismissWakeStatus();
+                return;
+            }
             if (!Intent.ACTION_SCREEN_ON.equals(intent.getAction()) || destroyed
                     || !prefs.getBoolean("enabled", false)) return;
             recoverOnWake = network != null;
+            if (recoverOnWake) showWakeStatus("Checking Studio", "Tjekker Studio");
             clearManagedSleep(prefs);
             if (recoverOnWake && !polling) {
                 handler.removeCallbacks(nextPoll);
@@ -57,6 +64,28 @@ public final class StandbyService extends Service {
     private CoreNetwork network;
     private boolean recoverOnWake;
 
+    private Toast wakeStatus;
+    private int wakeGeneration;
+
+    private void dismissWakeStatus() {
+        wakeGeneration++;
+        if (wakeStatus != null) wakeStatus.cancel();
+        wakeStatus = null;
+    }
+
+    private void showWakeStatus(String english, String danish) {
+        if (destroyed || !power.isInteractive()) return;
+        String language = getResources().getConfiguration().getLocales().get(0).getLanguage();
+        String message = "PC Standby \u00b7 " + ("da".equals(language) ? danish : english);
+        if (wakeStatus == null) {
+            wakeStatus = Toast.makeText(this, message, Toast.LENGTH_LONG);
+            wakeStatus.setGravity(Gravity.CENTER, 0, 0);
+        } else {
+            wakeStatus.setText(message);
+        }
+        wakeStatus.show();
+    }
+
     static boolean pause(Context context) {
         boolean saved = SettingsState.preferences(context).edit().putBoolean("enabled", false)
                 .putBoolean("studioConnected", false).remove("studioConfirmed").remove("studioSlept").commit();
@@ -71,7 +100,9 @@ public final class StandbyService extends Service {
                 CHANNEL, "PC Standby", NotificationManager.IMPORTANCE_LOW));
         startForeground(NOTIFICATION, notification("Waiting for the paired PC"));
         power = getSystemService(PowerManager.class);
-        registerReceiver(screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON));
+        IntentFilter screens = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        screens.addAction(Intent.ACTION_SCREEN_OFF);
+        registerReceiver(screenOn, screens);
     }
 
     @Override
@@ -111,6 +142,7 @@ public final class StandbyService extends Service {
         polling = true;
         long next = SystemClock.uptimeMillis() + Presence.INTERVAL_MS;
         final boolean wake = recoverOnWake;
+        final int generation = wakeGeneration;
         recoverOnWake = false;
         worker.execute(() -> {
             boolean reply;
@@ -119,9 +151,19 @@ public final class StandbyService extends Service {
             } catch (IOException unavailable) {
                 reply = false;
             }
-            if (network != null) network.recover(!reply, wake && !reply);
+            if (network != null) {
+                network.recover(!reply, wake && !reply, (english, danish) -> {
+                    if (wake) handler.post(() -> {
+                        if (generation == wakeGeneration) showWakeStatus(english, danish);
+                    });
+                });
+            }
             final boolean authenticated = reply;
-            handler.post(() -> update(authenticated, next));
+            handler.post(() -> {
+                if (wake && generation == wakeGeneration && authenticated)
+                    showWakeStatus("Studio connected", "Forbundet til Studio");
+                update(authenticated, next);
+            });
         });
     }
 
@@ -221,6 +263,7 @@ public final class StandbyService extends Service {
     @Override
     public void onDestroy() {
         destroyed = true;
+        dismissWakeStatus();
         unregisterReceiver(screenOn);
         handler.removeCallbacksAndMessages(null);
         worker.shutdownNow();

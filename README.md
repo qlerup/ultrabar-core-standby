@@ -18,6 +18,8 @@ to reconnect to a saved network. After association and IPv4 assignment it cycles
 previously enabled Wi-Fi ADB on CB01. An offline touch wake can also recover a
 stalled ADB connection. It leaves Hub approvals to Core Hub.
 
+When a Studio-paired Core wakes, a brief on-screen message shows the connection check and any Wi-Fi or ADB recovery action. The message closes automatically.
+
 ## Install
 
 Requires UltraBar Studio 0.52.26 or newer and CB01 with root-enabled WiFi ADB

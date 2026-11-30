@@ -29,21 +29,28 @@ final class CoreNetwork {
         lock.acquire();
     }
 
-    synchronized void recover(boolean unavailable, boolean manualWake) {
+    interface Status {
+        void show(String english, String danish);
+    }
+
+    synchronized void recover(boolean unavailable, boolean manualWake, Status status) {
         if (closed || (!unavailable && !restartAfterJoin)) return;
         try {
             restartAfterJoin |= manualWake;
             if (!wifi.isWifiEnabled()) {
                 restartAfterJoin = true;
+                status.show("Turning on Wi-Fi", "T\u00e6nder Wi-Fi");
                 if (!wifi.setWifiEnabled(true)) Log.w("PCStandby", "Wi-Fi enable request declined");
                 return;
             }
             WifiInfo connection = wifi.getConnectionInfo();
             if (connection.getSupplicantState() != SupplicantState.COMPLETED || connection.getIpAddress() == 0) {
                 restartAfterJoin = true;
+                status.show("Connecting to Wi-Fi", "Forbinder til Wi-Fi");
                 if (!wifi.reconnect()) Log.w("PCStandby", "Wi-Fi reconnect request declined");
                 return;
             }
+            if (manualWake) status.show("Waiting for Studio", "Venter p\u00e5 Studio");
             if (!"CB01".equals(Build.MODEL) || SystemClock.elapsedRealtime() < nextRestart) return;
             if (!restartAfterJoin && listening()) return;
             restartAfterJoin = false;
@@ -51,6 +58,7 @@ final class CoreNetwork {
             // The CB01 init rules stop adbd on 0 and restore TCP port 5555 on 1.
             if (!"1".equals(property("persist.sys.wifi_adb.enabled"))) return;
             try {
+                status.show("Wi-Fi connected \u00b7 Restarting ADB", "Wi-Fi forbundet \u00b7 Genstarter ADB");
                 setAdb("0");
                 long deadline = SystemClock.elapsedRealtime() + 2000;
                 while (!"-1".equals(property("service.adb.tcp.port"))
