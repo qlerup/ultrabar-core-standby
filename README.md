@@ -14,7 +14,8 @@ reply before it can put Core to sleep.
 
 On a Studio-paired Core, PC Standby holds a Wi-Fi lock while monitoring. If the
 connection fails during managed sleep or on wake, it enables Wi-Fi and asks Android
-to reconnect to a saved network. After association and IPv4 assignment it cycles
+to reconnect to a saved network. If association or IPv4 assignment still fails after
+90 seconds of monitoring, it cycles the CB01 Wi-Fi radio once per outage. After association and IPv4 assignment it cycles
 previously enabled Wi-Fi ADB on CB01. An offline touch wake can also recover a
 stalled ADB connection. It leaves Hub approvals to Core Hub.
 

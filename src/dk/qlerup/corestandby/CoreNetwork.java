@@ -21,6 +21,9 @@ final class CoreNetwork {
     private final WifiManager.WifiLock lock;
     private long nextRestart;
     private boolean restartAfterJoin;
+    private long disconnectedSince = -1;
+    private boolean cycledWifi;
+    private boolean enableAfterCycle;
     private boolean closed;
 
     CoreNetwork(Context context) {
@@ -34,22 +37,50 @@ final class CoreNetwork {
     }
 
     synchronized void recover(boolean unavailable, boolean manualWake, Status status) {
-        if (closed || (!unavailable && !restartAfterJoin)) return;
+        if (closed) return;
+        if (!unavailable) {
+            disconnectedSince = -1;
+            cycledWifi = false;
+            restartAfterJoin = false;
+            if (!enableAfterCycle) return;
+        }
         try {
             restartAfterJoin |= manualWake;
-            if (!wifi.isWifiEnabled()) {
+            int state = wifi.getWifiState();
+            if (state == WifiManager.WIFI_STATE_ENABLING || state == WifiManager.WIFI_STATE_DISABLING) return;
+            if (enableAfterCycle || state == WifiManager.WIFI_STATE_DISABLED) {
                 restartAfterJoin = true;
                 status.show("Turning on Wi-Fi", "T\u00e6nder Wi-Fi");
-                if (!wifi.setWifiEnabled(true)) Log.w("PCStandby", "Wi-Fi enable request declined");
+                if (wifi.setWifiEnabled(true)) enableAfterCycle = false;
+                else Log.w("PCStandby", "Wi-Fi enable request declined");
                 return;
             }
+            if (state != WifiManager.WIFI_STATE_ENABLED) return;
             WifiInfo connection = wifi.getConnectionInfo();
-            if (connection.getSupplicantState() != SupplicantState.COMPLETED || connection.getIpAddress() == 0) {
+            if (connection == null || connection.getSupplicantState() != SupplicantState.COMPLETED || connection.getIpAddress() == 0) {
                 restartAfterJoin = true;
+                long now = SystemClock.elapsedRealtime();
+                if (disconnectedSince < 0) disconnectedSince = now;
+                // Give association and DHCP three normal poll intervals before cycling the radio.
+                if (!cycledWifi && "CB01".equals(Build.MODEL)
+                        && now - disconnectedSince >= 3L * Presence.INTERVAL_MS) {
+                    status.show("Restarting Wi-Fi", "Genstarter Wi-Fi");
+                    if (wifi.setWifiEnabled(false)) {
+                        enableAfterCycle = true;
+                        cycledWifi = true;
+                        Log.i("PCStandby", "Cycling Wi-Fi after prolonged association or DHCP failure");
+                        return;
+                    }
+                    Log.w("PCStandby", "Wi-Fi restart request declined");
+                }
+                // A completed association with no IPv4 address is still waiting for DHCP.
+                if (connection != null && connection.getSupplicantState() == SupplicantState.COMPLETED) return;
                 status.show("Connecting to Wi-Fi", "Forbinder til Wi-Fi");
                 if (!wifi.reconnect()) Log.w("PCStandby", "Wi-Fi reconnect request declined");
                 return;
             }
+            disconnectedSince = -1;
+            cycledWifi = false;
             if (manualWake) status.show("Waiting for Studio", "Venter p\u00e5 Studio");
             if (!"CB01".equals(Build.MODEL) || SystemClock.elapsedRealtime() < nextRestart) return;
             if (!restartAfterJoin && listening()) return;
@@ -104,6 +135,11 @@ final class CoreNetwork {
 
     synchronized void close() {
         closed = true;
-        if (lock.isHeld()) lock.release();
+        try {
+            if (enableAfterCycle && !wifi.setWifiEnabled(true))
+                Log.w("PCStandby", "Wi-Fi enable request declined during shutdown");
+        } finally {
+            if (lock.isHeld()) lock.release();
+        }
     }
 }
