@@ -21,6 +21,12 @@ stalled ADB connection. It leaves Hub approvals to Core Hub.
 
 When a Studio-paired Core wakes, a brief on-screen message shows the connection check and any Wi-Fi or ADB recovery action. The message closes automatically.
 
+Select **View sleep log** on Core for the latest 80 events. The app records UTC
+and time since boot, display and Wi-Fi changes, association, IPv4 availability,
+PC replies and its own radio/ADB requests in app-private storage (two 64 KiB
+segments). It syncs each entry to storage and retains it across reboots. Wi-Fi
+broadcasts report state changes but do not identify external callers.
+
 ## Install
 
 Requires UltraBar Studio 0.52.26 or newer and CB01 with root-enabled WiFi ADB

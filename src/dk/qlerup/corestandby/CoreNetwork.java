@@ -26,7 +26,11 @@ final class CoreNetwork {
     private boolean enableAfterCycle;
     private boolean closed;
 
-    CoreNetwork(Context context) {
+    private final SleepLog journal;
+    private String lastSnapshot;
+
+    CoreNetwork(Context context, SleepLog journal) {
+        this.journal = journal;
         wifi = context.getSystemService(WifiManager.class);
         lock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "PCStandby:WiFi");
         lock.acquire();
@@ -38,6 +42,18 @@ final class CoreNetwork {
 
     synchronized void recover(boolean unavailable, boolean manualWake, Status status) {
         if (closed) return;
+        try {
+            WifiInfo connection = wifi.getConnectionInfo();
+            String snapshot = "Poll: Studio reply=" + !unavailable + ", radio=" + wifi.getWifiState()
+                    + ", association=" + (connection == null ? "unknown" : connection.getSupplicantState())
+                    + ", IPv4 assigned=" + (connection != null && connection.getIpAddress() != 0);
+            if (!snapshot.equals(lastSnapshot)) {
+                journal.record(snapshot);
+                lastSnapshot = snapshot;
+            }
+        } catch (SecurityException error) {
+            Log.w("PCStandby", "Wi-Fi snapshot unavailable", error);
+        }
         if (!unavailable) {
             disconnectedSince = -1;
             cycledWifi = false;
@@ -51,7 +67,7 @@ final class CoreNetwork {
             if (enableAfterCycle || state == WifiManager.WIFI_STATE_DISABLED) {
                 restartAfterJoin = true;
                 status.show("Turning on Wi-Fi", "T\u00e6nder Wi-Fi");
-                if (wifi.setWifiEnabled(true)) enableAfterCycle = false;
+                if (requestWifi(true)) enableAfterCycle = false;
                 else Log.w("PCStandby", "Wi-Fi enable request declined");
                 return;
             }
@@ -65,7 +81,7 @@ final class CoreNetwork {
                 if (!cycledWifi && "CB01".equals(Build.MODEL)
                         && now - disconnectedSince >= 3L * Presence.INTERVAL_MS) {
                     status.show("Restarting Wi-Fi", "Genstarter Wi-Fi");
-                    if (wifi.setWifiEnabled(false)) {
+                    if (requestWifi(false)) {
                         enableAfterCycle = true;
                         cycledWifi = true;
                         Log.i("PCStandby", "Cycling Wi-Fi after prolonged association or DHCP failure");
@@ -99,10 +115,18 @@ final class CoreNetwork {
             }
             Log.i("PCStandby", "Cycled Wi-Fi ADB after WLAN acquired an address");
         } catch (IOException | SecurityException error) {
+            journal.record("Recovery failed: " + error.getMessage());
             Log.w("PCStandby", "Core network recovery failed", error);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    private boolean requestWifi(boolean enable) {
+        journal.record("PC Standby requesting Wi-Fi " + (enable ? "on" : "off"));
+        boolean accepted = wifi.setWifiEnabled(enable);
+        if (!accepted) journal.record("Android declined Wi-Fi request");
+        return accepted;
     }
 
     private String property(String name) throws IOException {
@@ -115,6 +139,7 @@ final class CoreNetwork {
     }
 
     private void setAdb(String value) throws IOException, InterruptedException {
+        journal.record("PC Standby requesting Wi-Fi ADB=" + value);
         Process change = new ProcessBuilder("/system/bin/setprop", "persist.sys.wifi_adb.enabled", value).start();
         try {
             if (!change.waitFor(2, TimeUnit.SECONDS) || change.exitValue() != 0)
@@ -136,7 +161,7 @@ final class CoreNetwork {
     synchronized void close() {
         closed = true;
         try {
-            if (enableAfterCycle && !wifi.setWifiEnabled(true))
+            if (enableAfterCycle && !requestWifi(true))
                 Log.w("PCStandby", "Wi-Fi enable request declined during shutdown");
         } finally {
             if (lock.isHeld()) lock.release();

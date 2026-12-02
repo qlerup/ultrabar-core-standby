@@ -32,11 +32,19 @@ public final class StandbyService extends Service {
     private final Presence presence = new Presence();
     private final Runnable nextPoll = this::poll;
     private boolean polling;
+    private SleepLog journal;
     private final Runnable sleepOffline = this::sleepIfOffline;
     private final BroadcastReceiver screenOn = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             SharedPreferences prefs = SettingsState.preferences(StandbyService.this);
+            String action = intent.getAction();
+            if (android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION.equals(action)) {
+                journal.record("Android Wi-Fi state " + wifiState(intent, "previous_wifi_state")
+                        + " -> " + wifiState(intent, "wifi_state"));
+                return;
+            }
+            journal.record(Intent.ACTION_SCREEN_OFF.equals(action) ? "Screen off" : "Screen on");
             if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
                 dismissWakeStatus();
                 return;
@@ -56,6 +64,16 @@ public final class StandbyService extends Service {
             }
         }
     };
+    private static String wifiState(Intent intent, String extra) {
+        switch (intent.getIntExtra(extra, -1)) {
+            case android.net.wifi.WifiManager.WIFI_STATE_DISABLING: return "disabling";
+            case android.net.wifi.WifiManager.WIFI_STATE_DISABLED: return "off";
+            case android.net.wifi.WifiManager.WIFI_STATE_ENABLING: return "enabling";
+            case android.net.wifi.WifiManager.WIFI_STATE_ENABLED: return "on";
+            default: return "unknown";
+        }
+    }
+
     private PowerManager power;
     private PowerManager.WakeLock cpu;
     private Probe probe;
@@ -100,8 +118,11 @@ public final class StandbyService extends Service {
                 CHANNEL, "PC Standby", NotificationManager.IMPORTANCE_LOW));
         startForeground(NOTIFICATION, notification("Waiting for the paired PC"));
         power = getSystemService(PowerManager.class);
+        journal = new SleepLog(this);
+        journal.record("Service started, screen interactive=" + power.isInteractive());
         IntentFilter screens = new IntentFilter(Intent.ACTION_SCREEN_ON);
         screens.addAction(Intent.ACTION_SCREEN_OFF);
+        screens.addAction(android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION);
         registerReceiver(screenOn, screens);
     }
 
@@ -122,7 +143,7 @@ public final class StandbyService extends Service {
                         ? new StudioProbe(this)
                         : new PcProbe(prefs.getString("ip", ""), prefs.getString("code", ""));
                 if (probe instanceof StudioProbe) {
-                    network = new CoreNetwork(getApplicationContext());
+                    network = new CoreNetwork(getApplicationContext(), journal);
                     slept = prefs.getBoolean("studioSlept", false);
                     if (power.isInteractive()) clearManagedSleep(prefs);
                 }
@@ -182,6 +203,7 @@ public final class StandbyService extends Service {
             Presence.Event event = presence.sample(authenticated);
             switch (event) {
                 case CONNECTED:
+                    journal.record("Authenticated PC reply");
                     handler.removeCallbacks(sleepOffline);
                     if (probe instanceof StudioProbe) {
                         prefs.edit().putBoolean("studioConnected", true).commit();
@@ -190,6 +212,7 @@ public final class StandbyService extends Service {
                             probe instanceof StudioProbe ? "Studio connected" : "Paired PC connected"));
                     break;
                 case LOST:
+                    journal.record("Three missed PC replies");
                     if (probe instanceof StudioProbe) {
                         prefs.edit().putBoolean("studioConnected", false).commit();
                     }
@@ -220,6 +243,7 @@ public final class StandbyService extends Service {
             if (probe instanceof StudioProbe
                     && !prefs.edit().putBoolean("studioSlept", true).commit()) return;
             slept = true;
+            journal.record("PC Standby requesting screen lock");
             getSystemService(DevicePolicyManager.class).lockNow();
         } catch (SecurityException error) {
             fail("Monitoring paused. Core denied a display operation.");
@@ -262,6 +286,7 @@ public final class StandbyService extends Service {
 
     @Override
     public void onDestroy() {
+        journal.record("Service stopping");
         destroyed = true;
         dismissWakeStatus();
         unregisterReceiver(screenOn);

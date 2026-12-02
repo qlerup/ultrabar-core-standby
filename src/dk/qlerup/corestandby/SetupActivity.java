@@ -41,6 +41,10 @@ public final class SetupActivity extends Activity {
         panel.addView(title);
         status = new TextView(this);
         panel.addView(status);
+        button(panel, "View sleep log", () -> new android.app.AlertDialog.Builder(this)
+                .setTitle("Sleep log (UTC, newest first)")
+                .setMessage(new SleepLog(this).recent())
+                .setPositiveButton(android.R.string.ok, null).show());
         if (StudioProbe.config(this).isFile() || prefs.getString("ip", "").isEmpty()) {
             button(panel, "Pause monitoring", () -> {
                 StandbyService.pause(this);
