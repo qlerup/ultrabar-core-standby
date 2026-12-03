@@ -46,11 +46,14 @@ public final class StandbyService extends Service {
             }
             journal.record(Intent.ACTION_SCREEN_OFF.equals(action) ? "Screen off" : "Screen on");
             if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                waitingForLockScreenOff = false;
                 dismissWakeStatus();
                 return;
             }
             if (!Intent.ACTION_SCREEN_ON.equals(intent.getAction()) || destroyed
                     || !prefs.getBoolean("enabled", false)) return;
+            // CB01 can report SCREEN_ON between lockNow() and its matching SCREEN_OFF.
+            if (waitingForLockScreenOff) return;
             recoverOnWake = network != null;
             if (recoverOnWake) showWakeStatus("Checking Studio", "Tjekker Studio");
             clearManagedSleep(prefs);
@@ -78,6 +81,7 @@ public final class StandbyService extends Service {
     private PowerManager.WakeLock cpu;
     private Probe probe;
     private boolean slept;
+    private boolean waitingForLockScreenOff;
     private boolean destroyed;
     private CoreNetwork network;
     private boolean recoverOnWake;
@@ -243,6 +247,7 @@ public final class StandbyService extends Service {
             if (probe instanceof StudioProbe
                     && !prefs.edit().putBoolean("studioSlept", true).commit()) return;
             slept = true;
+            waitingForLockScreenOff = true;
             journal.record("PC Standby requesting screen lock");
             getSystemService(DevicePolicyManager.class).lockNow();
         } catch (SecurityException error) {

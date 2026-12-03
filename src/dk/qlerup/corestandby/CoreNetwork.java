@@ -10,6 +10,8 @@ import android.util.Log;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +27,12 @@ final class CoreNetwork {
     private boolean cycledWifi;
     private boolean enableAfterCycle;
     private boolean closed;
+    private int knownGateway;
+    private int gatewayNetwork = -1;
+    private int missed;
+    private boolean refreshed;
+    private long nextGatewayBaseline;
+    private String lastGatewayState;
 
     private final SleepLog journal;
     private String lastSnapshot;
@@ -55,12 +63,19 @@ final class CoreNetwork {
             Log.w("PCStandby", "Wi-Fi snapshot unavailable", error);
         }
         if (!unavailable) {
+            missed = 0;
+            refreshed = false;
+            if ("CB01".equals(Build.MODEL) && SystemClock.elapsedRealtime() >= nextGatewayBaseline) {
+                checkGateway();
+                nextGatewayBaseline = SystemClock.elapsedRealtime() + 300_000;
+            }
             disconnectedSince = -1;
             cycledWifi = false;
             restartAfterJoin = false;
             if (!enableAfterCycle) return;
         }
         try {
+            if (missed < 3) missed++;
             restartAfterJoin |= manualWake;
             int state = wifi.getWifiState();
             if (state == WifiManager.WIFI_STATE_ENABLING || state == WifiManager.WIFI_STATE_DISABLING) return;
@@ -73,7 +88,10 @@ final class CoreNetwork {
             }
             if (state != WifiManager.WIFI_STATE_ENABLED) return;
             WifiInfo connection = wifi.getConnectionInfo();
-            if (connection == null || connection.getSupplicantState() != SupplicantState.COMPLETED || connection.getIpAddress() == 0) {
+            boolean associated = connection != null && connection.getSupplicantState() == SupplicantState.COMPLETED
+                    && connection.getIpAddress() != 0;
+            boolean gatewayLost = associated && "CB01".equals(Build.MODEL) && !checkGateway();
+            if (!associated || gatewayLost) {
                 restartAfterJoin = true;
                 long now = SystemClock.elapsedRealtime();
                 if (disconnectedSince < 0) disconnectedSince = now;
@@ -99,7 +117,8 @@ final class CoreNetwork {
             cycledWifi = false;
             if (manualWake) status.show("Waiting for Studio", "Venter p\u00e5 Studio");
             if (!"CB01".equals(Build.MODEL) || SystemClock.elapsedRealtime() < nextRestart) return;
-            if (!restartAfterJoin && listening()) return;
+            // A loopback listener alone cannot prove that the PC can reach adbd over WLAN.
+            if (!restartAfterJoin && (missed < 3 || refreshed) && listening()) return;
             restartAfterJoin = false;
             nextRestart = SystemClock.elapsedRealtime() + 120_000;
             // The CB01 init rules stop adbd on 0 and restore TCP port 5555 on 1.
@@ -108,18 +127,56 @@ final class CoreNetwork {
                 status.show("Wi-Fi connected \u00b7 Restarting ADB", "Wi-Fi forbundet \u00b7 Genstarter ADB");
                 setAdb("0");
                 long deadline = SystemClock.elapsedRealtime() + 2000;
-                while (!"-1".equals(property("service.adb.tcp.port"))
+                while (!"stopped".equals(property("init.svc.adbd"))
                         && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50);
+                journal.record("ADB stop observed=" + "stopped".equals(property("init.svc.adbd")));
             } finally {
                 setAdb("1");
             }
-            Log.i("PCStandby", "Cycled Wi-Fi ADB after WLAN acquired an address");
+            long readyDeadline = SystemClock.elapsedRealtime() + 3000;
+            while (!(refreshed = "running".equals(property("init.svc.adbd")) && listening())
+                    && SystemClock.elapsedRealtime() < readyDeadline) SystemClock.sleep(100);
+            restartAfterJoin = !refreshed;
+            journal.record("ADB running and TCP 5555 listening=" + refreshed);
         } catch (IOException | SecurityException error) {
             journal.record("Recovery failed: " + error.getMessage());
             Log.w("PCStandby", "Core network recovery failed", error);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    // A router that has never answered on this network may simply block echo requests.
+    private boolean checkGateway() {
+        try {
+            android.net.DhcpInfo lease = wifi.getDhcpInfo();
+            if (lease == null || lease.gateway == 0 || lease.ipAddress == 0) return true;
+            WifiInfo info = wifi.getConnectionInfo();
+            if (info == null) return true;
+            int networkId = info.getNetworkId();
+            if (networkId != gatewayNetwork) {
+                gatewayNetwork = networkId;
+                knownGateway = 0;
+            }
+            NetworkInterface wlan = NetworkInterface.getByInetAddress(ipv4(lease.ipAddress));
+            if (wlan == null) return true;
+            boolean reachable = ipv4(lease.gateway).isReachable(wlan, 1, 1500);
+            String state = reachable ? "reachable" : knownGateway == lease.gateway ? "unreachable" : "unconfirmed";
+            if (!state.equals(lastGatewayState)) {
+                journal.record("Wi-Fi gateway " + state);
+                lastGatewayState = state;
+            }
+            if (reachable) knownGateway = lease.gateway;
+            return reachable || knownGateway != lease.gateway;
+        } catch (IOException | SecurityException error) {
+            Log.w("PCStandby", "Could not check Wi-Fi gateway", error);
+            return true;
+        }
+    }
+
+    private static InetAddress ipv4(int value) throws IOException {
+        return InetAddress.getByAddress(new byte[] {
+                (byte) value, (byte) (value >>> 8), (byte) (value >>> 16), (byte) (value >>> 24)});
     }
 
     private boolean requestWifi(boolean enable) {
