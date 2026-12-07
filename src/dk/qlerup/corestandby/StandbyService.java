@@ -42,6 +42,11 @@ public final class StandbyService extends Service {
             if (android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION.equals(action)) {
                 journal.record("Android Wi-Fi state " + wifiState(intent, "previous_wifi_state")
                         + " -> " + wifiState(intent, "wifi_state"));
+                if (network != null && !destroyed && prefs.getBoolean("enabled", false)
+                        && intent.getIntExtra(android.net.wifi.WifiManager.EXTRA_WIFI_STATE, -1)
+                        == android.net.wifi.WifiManager.WIFI_STATE_DISABLED) {
+                    worker.execute(network::restoreRadioIfOff);
+                }
                 return;
             }
             journal.record(Intent.ACTION_SCREEN_OFF.equals(action) ? "Screen off" : "Screen on");

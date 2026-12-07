@@ -23,9 +23,7 @@ final class CoreNetwork {
     private final WifiManager.WifiLock lock;
     private long nextRestart;
     private boolean restartAfterJoin;
-    private long disconnectedSince = -1;
-    private boolean cycledWifi;
-    private boolean enableAfterCycle;
+    private long nextEnableAttempt;
     private boolean closed;
     private int knownGateway;
     private int gatewayNetwork = -1;
@@ -62,6 +60,7 @@ final class CoreNetwork {
         } catch (SecurityException error) {
             Log.w("PCStandby", "Wi-Fi snapshot unavailable", error);
         }
+        if (restoreRadioIfOff()) return;
         if (!unavailable) {
             missed = 0;
             refreshed = false;
@@ -69,23 +68,13 @@ final class CoreNetwork {
                 checkGateway();
                 nextGatewayBaseline = SystemClock.elapsedRealtime() + 300_000;
             }
-            disconnectedSince = -1;
-            cycledWifi = false;
             restartAfterJoin = false;
-            if (!enableAfterCycle) return;
+            return;
         }
         try {
             if (missed < 3) missed++;
             restartAfterJoin |= manualWake;
             int state = wifi.getWifiState();
-            if (state == WifiManager.WIFI_STATE_ENABLING || state == WifiManager.WIFI_STATE_DISABLING) return;
-            if (enableAfterCycle || state == WifiManager.WIFI_STATE_DISABLED) {
-                restartAfterJoin = true;
-                status.show("Turning on Wi-Fi", "T\u00e6nder Wi-Fi");
-                if (requestWifi(true)) enableAfterCycle = false;
-                else Log.w("PCStandby", "Wi-Fi enable request declined");
-                return;
-            }
             if (state != WifiManager.WIFI_STATE_ENABLED) return;
             WifiInfo connection = wifi.getConnectionInfo();
             boolean associated = connection != null && connection.getSupplicantState() == SupplicantState.COMPLETED
@@ -93,28 +82,13 @@ final class CoreNetwork {
             boolean gatewayLost = associated && "CB01".equals(Build.MODEL) && !checkGateway();
             if (!associated || gatewayLost) {
                 restartAfterJoin = true;
-                long now = SystemClock.elapsedRealtime();
-                if (disconnectedSince < 0) disconnectedSince = now;
-                // Give association and DHCP three normal poll intervals before cycling the radio.
-                if (!cycledWifi && "CB01".equals(Build.MODEL)
-                        && now - disconnectedSince >= 3L * Presence.INTERVAL_MS) {
-                    status.show("Restarting Wi-Fi", "Genstarter Wi-Fi");
-                    if (requestWifi(false)) {
-                        enableAfterCycle = true;
-                        cycledWifi = true;
-                        Log.i("PCStandby", "Cycling Wi-Fi after prolonged association or DHCP failure");
-                        return;
-                    }
-                    Log.w("PCStandby", "Wi-Fi restart request declined");
-                }
-                // A completed association with no IPv4 address is still waiting for DHCP.
-                if (connection != null && connection.getSupplicantState() == SupplicantState.COMPLETED) return;
+                // Let Android finish DHCP on a newly associated network.
+                if (!gatewayLost && connection != null
+                        && connection.getSupplicantState() == SupplicantState.COMPLETED) return;
                 status.show("Connecting to Wi-Fi", "Forbinder til Wi-Fi");
                 if (!wifi.reconnect()) Log.w("PCStandby", "Wi-Fi reconnect request declined");
                 return;
             }
-            disconnectedSince = -1;
-            cycledWifi = false;
             if (manualWake) status.show("Waiting for Studio", "Venter p\u00e5 Studio");
             if (!"CB01".equals(Build.MODEL) || SystemClock.elapsedRealtime() < nextRestart) return;
             // A loopback listener alone cannot prove that the PC can reach adbd over WLAN.
@@ -179,11 +153,27 @@ final class CoreNetwork {
                 (byte) value, (byte) (value >>> 8), (byte) (value >>> 16), (byte) (value >>> 24)});
     }
 
-    private boolean requestWifi(boolean enable) {
-        journal.record("PC Standby requesting Wi-Fi " + (enable ? "on" : "off"));
-        boolean accepted = wifi.setWifiEnabled(enable);
-        if (!accepted) journal.record("Android declined Wi-Fi request");
-        return accepted;
+    synchronized boolean restoreRadioIfOff() {
+        if (closed) return false;
+        try {
+            int state = wifi.getWifiState();
+            if (state == WifiManager.WIFI_STATE_ENABLED) {
+                nextEnableAttempt = 0;
+                return false;
+            }
+            if (state == WifiManager.WIFI_STATE_DISABLED) {
+                long now = SystemClock.elapsedRealtime();
+                if (now >= nextEnableAttempt) {
+                    nextEnableAttempt = now + Presence.INTERVAL_MS;
+                    restartAfterJoin = true;
+                    journal.record("PC Standby requesting Wi-Fi on");
+                    if (!wifi.setWifiEnabled(true)) journal.record("Android declined Wi-Fi enable");
+                }
+            }
+        } catch (SecurityException error) {
+            journal.record("Wi-Fi enable check failed: " + error.getMessage());
+        }
+        return true;
     }
 
     private String property(String name) throws IOException {
@@ -217,11 +207,6 @@ final class CoreNetwork {
 
     synchronized void close() {
         closed = true;
-        try {
-            if (enableAfterCycle && !requestWifi(true))
-                Log.w("PCStandby", "Wi-Fi enable request declined during shutdown");
-        } finally {
-            if (lock.isHeld()) lock.release();
-        }
+        if (lock.isHeld()) lock.release();
     }
 }

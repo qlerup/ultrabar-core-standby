@@ -12,12 +12,11 @@ service restart. Core retries on authenticated replies until Android reports
 that the display is interactive. Each new service session requires a valid
 reply before it can put Core to sleep.
 
-On a Studio-paired Core, PC Standby holds a Wi-Fi lock while monitoring. If the
-connection fails during managed sleep or on wake, it enables Wi-Fi and asks Android
-to reconnect to a saved network. If association or IPv4 assignment still fails after
-90 seconds of monitoring, it cycles the CB01 Wi-Fi radio once per outage. It also checks
-the Wi-Fi gateway in the background. If a previously responsive gateway stops answering,
-the same recovery applies even when Android still shows an association and an IPv4 address.
+On a Studio-paired Core, PC Standby holds a Wi-Fi lock while monitoring. When
+Android reports that Wi-Fi has turned off, the service requests that it turn on,
+including while the screen sleeps. Background polls also check the radio every
+30 seconds and retry a declined enable request. Recovery keeps the radio on
+while Android reconnects to a saved network and obtains an IPv4 address.
 After rejoining Wi-Fi or missing three Studio replies, Core cycles previously enabled
 Wi-Fi ADB, checks the daemon and TCP listener, and waits for Studio with the display off. It leaves Hub approvals to Core Hub.
 
