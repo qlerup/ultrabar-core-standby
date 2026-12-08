@@ -23,6 +23,8 @@ final class CoreNetwork {
     private final WifiManager.WifiLock lock;
     private long nextRestart;
     private boolean restartAfterJoin;
+    private final RadioRecovery radioRecovery = new RadioRecovery();
+    private boolean restoringAfterRestart;
     private long nextEnableAttempt;
     private boolean closed;
     private int knownGateway;
@@ -60,8 +62,12 @@ final class CoreNetwork {
         } catch (SecurityException error) {
             Log.w("PCStandby", "Wi-Fi snapshot unavailable", error);
         }
-        if (restoreRadioIfOff()) return;
+        if (restoreRadioIfOff()) {
+            radioRecovery.shouldRestart(SystemClock.elapsedRealtime(), false);
+            return;
+        }
         if (!unavailable) {
+            radioRecovery.connected();
             missed = 0;
             refreshed = false;
             if ("CB01".equals(Build.MODEL) && SystemClock.elapsedRealtime() >= nextGatewayBaseline) {
@@ -80,6 +86,20 @@ final class CoreNetwork {
             boolean associated = connection != null && connection.getSupplicantState() == SupplicantState.COMPLETED
                     && connection.getIpAddress() != 0;
             boolean gatewayLost = associated && "CB01".equals(Build.MODEL) && !checkGateway();
+            if (associated) radioRecovery.connected();
+            SupplicantState association = connection == null ? null : connection.getSupplicantState();
+            boolean disconnected = association == SupplicantState.DISCONNECTED
+                    || association == SupplicantState.SCANNING;
+            if ("CB01".equals(Build.MODEL)
+                    && radioRecovery.shouldRestart(SystemClock.elapsedRealtime(), disconnected)) {
+                journal.record("Restarting Wi-Fi after sustained loss of association");
+                restoringAfterRestart = wifi.setWifiEnabled(false);
+                if (restoringAfterRestart) {
+                    restartAfterJoin = true;
+                    return; // The disabled broadcast and periodic poll both request Wi-Fi on.
+                }
+                journal.record("Android declined Wi-Fi restart");
+            }
             if (!associated || gatewayLost) {
                 restartAfterJoin = true;
                 // Let Android finish DHCP on a newly associated network.
@@ -167,7 +187,8 @@ final class CoreNetwork {
                     nextEnableAttempt = now + Presence.INTERVAL_MS;
                     restartAfterJoin = true;
                     journal.record("PC Standby requesting Wi-Fi on");
-                    if (!wifi.setWifiEnabled(true)) journal.record("Android declined Wi-Fi enable");
+                    if (wifi.setWifiEnabled(true)) restoringAfterRestart = false;
+                    else journal.record("Android declined Wi-Fi enable");
                 }
             }
         } catch (SecurityException error) {
@@ -207,6 +228,13 @@ final class CoreNetwork {
 
     synchronized void close() {
         closed = true;
-        if (lock.isHeld()) lock.release();
+        try {
+            if (restoringAfterRestart && !wifi.setWifiEnabled(true))
+                journal.record("Android declined Wi-Fi enable during shutdown");
+        } catch (SecurityException error) {
+            journal.record("Wi-Fi enable during shutdown failed: " + error.getMessage());
+        } finally {
+            if (lock.isHeld()) lock.release();
+        }
     }
 }

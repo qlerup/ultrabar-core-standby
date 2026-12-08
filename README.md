@@ -15,8 +15,11 @@ reply before it can put Core to sleep.
 On a Studio-paired Core, PC Standby holds a Wi-Fi lock while monitoring. When
 Android reports that Wi-Fi has turned off, the service requests that it turn on,
 including while the screen sleeps. Background polls also check the radio every
-30 seconds and retry a declined enable request. Recovery keeps the radio on
-while Android reconnects to a saved network and obtains an IPv4 address.
+30 seconds and retry a declined enable request. If Android keeps reporting
+disconnected or scanning for at least 90 seconds while Studio is unreachable,
+PC Standby requests one radio restart and lets Android rejoin the saved network.
+Association in progress and DHCP are allowed to finish. A working Wi-Fi link
+stays up while the PC is asleep. The display waits for Studio's authenticated reply.
 After rejoining Wi-Fi or missing three Studio replies, Core cycles previously enabled
 Wi-Fi ADB, checks the daemon and TCP listener, and waits for Studio with the display off. It leaves Hub approvals to Core Hub.
 
