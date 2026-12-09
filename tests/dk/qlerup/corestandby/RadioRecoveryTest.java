@@ -15,8 +15,15 @@ public final class RadioRecoveryTest {
         poll(recovery, 420_000, true, false);
         poll(recovery, 509_999, true, false);
         poll(recovery, 510_000, true, true);
-        poll(recovery, 540_000, false, false); // Radio cycling.
-        poll(recovery, 570_000, true, false);
+        recovery.restartResult(510_000, false);
+        poll(recovery, 569_999, true, false);
+        poll(recovery, 570_000, true, true);
+        recovery.restartResult(570_000, false);
+        poll(recovery, 689_999, true, false);
+        poll(recovery, 690_000, true, true);
+        recovery.restartResult(690_000, true);
+        poll(recovery, 700_000, false, false); // Radio cycling.
+        poll(recovery, 730_000, true, false);
         poll(recovery, 900_000, true, false);
         recovery.connected();
         poll(recovery, 930_000, true, false);

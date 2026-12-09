@@ -93,7 +93,12 @@ final class CoreNetwork {
             if ("CB01".equals(Build.MODEL)
                     && radioRecovery.shouldRestart(SystemClock.elapsedRealtime(), disconnected)) {
                 journal.record("Restarting Wi-Fi after sustained loss of association");
-                restoringAfterRestart = wifi.setWifiEnabled(false);
+                restoringAfterRestart = false;
+                try {
+                    restoringAfterRestart = wifi.setWifiEnabled(false);
+                } finally {
+                    radioRecovery.restartResult(SystemClock.elapsedRealtime(), restoringAfterRestart);
+                }
                 if (restoringAfterRestart) {
                     restartAfterJoin = true;
                     return; // The disabled broadcast and periodic poll both request Wi-Fi on.

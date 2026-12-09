@@ -17,7 +17,9 @@ Android reports that Wi-Fi has turned off, the service requests that it turn on,
 including while the screen sleeps. Background polls also check the radio every
 30 seconds and retry a declined enable request. If Android keeps reporting
 disconnected or scanning for at least 90 seconds while Studio is unreachable,
-PC Standby requests one radio restart and lets Android rejoin the saved network.
+PC Standby requests a radio restart. If Android declines, it retries after 1, 2, 4 and then
+5 minutes between attempts while disconnected. After an accepted request, it
+lets Android rejoin the saved network.
 Association in progress and DHCP are allowed to finish. A working Wi-Fi link
 stays up while the PC is asleep. The display waits for Studio's authenticated reply.
 After rejoining Wi-Fi or missing three Studio replies, Core cycles previously enabled
