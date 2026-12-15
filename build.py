@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory(prefix="pc-standby-build-") as directory:
     run(TOOLS / f"aapt{EXE}", "package", "-f", "-M", ROOT / "AndroidManifest.xml",
         "-I", PLATFORM, "-S", ROOT / "res", "-F", unsigned)
     with zipfile.ZipFile(unsigned, "a", compression=zipfile.ZIP_DEFLATED) as apk:
+        apk.write(ROOT / "studio-desktop.json", "assets/studio-desktop.json")
         apk.write(build / "classes.dex", "classes.dex")
     aligned = build / "aligned.apk"
     run(TOOLS / f"zipalign{EXE}", "-f", "4", unsigned, aligned)

@@ -1,6 +1,6 @@
 # PC Standby for UltraBar Core
 
-PC Standby follows the Windows copy of UltraBar Studio that deployed it. Core
+PC Standby follows the copy of UltraBar Studio on Windows or Ubuntu that deployed it. Core
 asks Studio for an authenticated reply once every 30 seconds. After three
 consecutive unanswered pings, Core goes to sleep. A valid reply resets the count.
 While Studio is unreachable, a touch wakes the display for 30 seconds.
@@ -33,16 +33,18 @@ PC replies and its own radio/ADB requests in app-private storage (two 64 KiB
 segments). It syncs each entry to storage and retains it across reboots. Wi-Fi
 broadcasts report state changes but do not identify external callers.
 
+The signed APK contains the PC guidance and five-second reconnection schedule in `assets/studio-desktop.json`. Studio supplies the authenticated presence service. The Core app owns the sleep, wake and network recovery decisions. Existing pairings are reused on update.
+
 ## Install
 
-Requires UltraBar Studio 0.52.26 or newer and CB01 with root-enabled WiFi ADB
+Requires UltraBar Studio 0.52.95 or newer and CB01 with root-enabled WiFi ADB
 and LineOS 1.0.9.
 
 1. In the Studio Store, install or update **PC Standby**.
 2. Drag it to **Background apps** or onto the Core bar in the layout preview.
 3. Choose **Deploy to Core**. Studio installs the APK, grants the two device
    permissions it needs, pairs Core and verifies that Core received a reply.
-   No separate Windows helper, pairing code or Android setup is needed.
+   No separate desktop helper, pairing code or Android setup is needed.
 4. To turn monitoring off, remove PC Standby from the layout and background
    apps and deploy again. Studio restores Core's previous inactivity timeout.
 
@@ -68,7 +70,7 @@ and select **Remove sleep permission** before uninstalling.
 - The device admin receiver uses only force-lock to put the display to sleep.
   Studio provisions this permission through the already authorized root ADB link.
 
-Studio binds the presence endpoint on Windows loopback. Core reaches it via an
+Studio binds the presence endpoint on the PC loopback interface. Core reaches it via an
 ADB reverse tunnel. The endpoint only signs a challenge for a paired Core and
 serves no Studio data or control commands. Pairing keys stay in Studio's local
 data folder and Android app-private storage. The app uses no cloud service or

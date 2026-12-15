@@ -1,0 +1,7 @@
+{
+  "api": 1,
+  "help": "Deploy pairs Core with this PC. Core sleeps after three missed replies and wakes when Studio reconnects. Remove the app from all profiles and Background apps, then deploy to turn off monitoring.",
+  "presence": {
+    "reconnectSeconds": 5
+  }
+}
